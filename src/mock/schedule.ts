@@ -10,7 +10,7 @@ export const schedule: ScheduleEntry[] = courses.flatMap((c, i) => {
       id: `${c.id}-${j}`,
       courseId: c.id,
       teacherId: c.teacherId,
-      classIds: [allClasses[(i + j) % allClasses.length]],
+      classIds: [c.teacherId === 'T2021001' ? '软工2401' : allClasses[(i + j) % allClasses.length]],
       dayOfWeek: (i + j) % 5 + 1,
       startSlot,
       endSlot: startSlot + 1,
