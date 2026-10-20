@@ -1,3 +1,7 @@
 <template>
-  <div class="text-lg font-semibold">学期管理</div>
+  <SemesterManager />
 </template>
+
+<script setup lang="ts">
+import SemesterManager from '../../components/admin/SemesterManager.vue'
+</script>

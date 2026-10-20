@@ -55,3 +55,12 @@ export async function qrLogin(role: Role = 'student'): Promise<User> {
   setSession(user)
   return user
 }
+
+export async function changePassword(userId: string, oldPwd: string, newPwd: string): Promise<void> {
+  await delay(null, 150)
+  const u = users.find(x => x.id === userId)
+  if (!u || u.password !== oldPwd) throw new Error('原密码不正确')
+  u.password = newPwd
+  const s = getSession()
+  if (s?.id === userId) setSession(u)
+}

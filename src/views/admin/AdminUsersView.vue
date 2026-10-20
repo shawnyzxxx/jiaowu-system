@@ -1,3 +1,7 @@
 <template>
-  <div class="text-lg font-semibold">用户管理</div>
+  <UserTable />
 </template>
+
+<script setup lang="ts">
+import UserTable from '../../components/admin/UserTable.vue'
+</script>

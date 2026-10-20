@@ -1,3 +1,7 @@
 <template>
-  <div class="text-lg font-semibold">概览</div>
+  <AdminDashboard />
 </template>
+
+<script setup lang="ts">
+import AdminDashboard from '../../components/admin/AdminDashboard.vue'
+</script>
