@@ -217,3 +217,13 @@ jiaowu-system/
 5. 管理员可管理用户与学期，学期切换全局生效。
 6. 现代极简视觉：白底、细描边、克制主蓝、大留白。
 7. `npm run dev` 无报错、`npm run build` 通过。
+8. 部署到 Cloudflare Pages，公网 `*.pages.dev` URL 可访问。
+
+## 10. 部署与发布（Cloudflare Pages）
+
+- **形态**：纯静态 SPA，`npm run build` 产出 `dist/`，部署到 Cloudflare Pages（静态托管，无需后端）。
+- **SPA 路由**：`public/_redirects` 写入 `/* /index.html 200`，保证前端路由深链接刷新可用。
+- **部署方式**：`wrangler pages deploy dist --project-name jiaowu-system`（Direct Upload，本地直传）。
+- **公网地址**：`https://jiaowu-system.pages.dev`（项目名可改）。
+- **前置条件**：本机 wrangler 已 OAuth 登录且具备 workers 写权限（已满足）。
+- **更新流程**：改动后 `npm run build && wrangler pages deploy dist --project-name jiaowu-system`。
