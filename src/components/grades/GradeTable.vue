@@ -2,7 +2,7 @@
   <div class="bg-white rounded-lg border border-line shadow-subtle overflow-hidden">
     <div class="flex items-center justify-between px-4 py-3 border-b border-line">
       <div class="text-[14px] font-medium">{{ title }}</div>
-      <Select v-if="showSemester" :model-value="semesterId" :options="semesterOptions" placeholder="全部学期" @update:model-value="$emit('update:semesterId', $event)" />
+      <Select v-model="semesterId" :options="semesterOptions" placeholder="全部学期" />
     </div>
 
     <div v-if="filtered.length" class="overflow-x-auto">
@@ -46,7 +46,6 @@ import Badge from '../ui/Badge.vue'
 import EmptyState from '../ui/EmptyState.vue'
 
 const props = withDefaults(defineProps<{ grades: Grade[]; title?: string }>(), { title: '成绩列表' })
-defineEmits<{ (e: 'update:semesterId', v: string): void }>()
 
 const semesterId = ref('')
 const semesterOptions = semesters.map(s => ({ value: s.id, label: s.name }))
