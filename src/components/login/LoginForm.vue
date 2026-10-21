@@ -14,6 +14,13 @@
       <ImageCaptcha v-else :key="captchaKey" @success="imageOk = true" />
     </div>
 
+    <div>
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="text-[13px] text-ink-soft">人机验证</span>
+      </div>
+      <TurnstileWidget :sitekey="TURNSTILE_SITE_KEY" @success="turnstileOk = true" @expired="turnstileOk = false" />
+    </div>
+
     <div v-if="formError" class="text-[12px] text-error">{{ formError }}</div>
 
     <Button block :loading="loading" @click="submit">登 录</Button>
@@ -27,7 +34,9 @@ import Input from '../ui/Input.vue'
 import Button from '../ui/Button.vue'
 import SliderCaptcha from './SliderCaptcha.vue'
 import ImageCaptcha from './ImageCaptcha.vue'
+import TurnstileWidget from './TurnstileWidget.vue'
 import { useAuthStore } from '../../stores/auth'
+import { TURNSTILE_SITE_KEY } from '../../config'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -38,6 +47,7 @@ const captchaMode = ref<'slider' | 'image'>('slider')
 const captchaKey = ref(0)
 const sliderOk = ref(false)
 const imageOk = ref(false)
+const turnstileOk = ref(false)
 const loading = ref(false)
 const accountError = ref('')
 const passwordError = ref('')
@@ -69,6 +79,10 @@ async function submit() {
   }
   if (captchaMode.value === 'image' && !imageOk.value) {
     formError.value = '请先完成图形验证码'
+    return
+  }
+  if (!turnstileOk.value) {
+    formError.value = '请先完成人机验证'
     return
   }
 
