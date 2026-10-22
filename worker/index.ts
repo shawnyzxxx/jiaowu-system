@@ -227,21 +227,18 @@ async function hmacSha1(key: string, data: string): Promise<string> {
   return btoa(bin)
 }
 
-async function sendAliyunSms(env: Env, phone: string, code: string): Promise<void> {
+async function aliyunRpc(env: Env, action: string, bizParams: Record<string, string>): Promise<Record<string, unknown>> {
   const params: Record<string, string> = {
     AccessKeyId: env.SMS_ACCESS_KEY_ID!,
-    Action: 'SendSms',
+    Action: action,
     Format: 'JSON',
-    PhoneNumbers: phone,
     RegionId: 'cn-hangzhou',
-    SignName: env.SMS_SIGN_NAME!,
     SignatureMethod: 'HMAC-SHA1',
     SignatureNonce: crypto.randomUUID(),
     SignatureVersion: '1.0',
-    TemplateCode: env.SMS_TEMPLATE_CODE!,
-    TemplateParam: JSON.stringify({ code }),
     Timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     Version: '2017-05-25',
+    ...bizParams,
   }
   const canonical = Object.keys(params)
     .sort()
@@ -249,10 +246,32 @@ async function sendAliyunSms(env: Env, phone: string, code: string): Promise<voi
     .join('&')
   const stringToSign = `GET&${aliyunPercentEncode('/')}&${aliyunPercentEncode(canonical)}`
   const signature = await hmacSha1(`${env.SMS_ACCESS_KEY_SECRET!}&`, stringToSign)
-  const url = `https://dysmsapi.aliyuncs.com/?${canonical}&Signature=${aliyunPercentEncode(signature)}`
+  const url = `https://dypnsapi.aliyuncs.com/?${canonical}&Signature=${aliyunPercentEncode(signature)}`
   const res = await fetch(url, { method: 'GET' })
-  const data = (await res.json()) as { Code?: string; Message?: string }
+  return (await res.json()) as Record<string, unknown>
+}
+
+async function sendSmsVerifyCode(env: Env, phone: string): Promise<string | null> {
+  const data = await aliyunRpc(env, 'SendSmsVerifyCode', {
+    PhoneNumber: phone,
+    SignName: env.SMS_SIGN_NAME!,
+    TemplateCode: env.SMS_TEMPLATE_CODE!,
+    TemplateParam: '{"code":"##code##"}',
+    CodeType: '1',
+    CodeLength: '6',
+    ReturnVerifyCode: 'true',
+  })
   if (data.Code !== 'OK') throw new Error(`短信发送失败：${data.Message ?? data.Code}`)
+  const model = data.Model as { VerifyCode?: string } | undefined
+  return model?.VerifyCode ?? null
+}
+
+async function checkSmsVerifyCode(env: Env, phone: string, code: string): Promise<boolean> {
+  const data = await aliyunRpc(env, 'CheckSmsVerifyCode', {
+    PhoneNumber: phone,
+    VerifyCode: code,
+  })
+  return data.Code === 'OK'
 }
 
 async function handleSmsSend(request: Request, env: Env): Promise<Response> {
@@ -262,21 +281,23 @@ async function handleSmsSend(request: Request, env: Env): Promise<Response> {
   const stu = await env.DB.prepare('SELECT student_id FROM students WHERE phone = ?').bind(phone).first()
   const tea = await env.DB.prepare('SELECT teacher_id FROM teachers WHERE phone = ?').bind(phone).first()
   if (!stu && !tea) return json({ error: '该手机号未绑定账号' }, 400)
+
+  const configured = env.SMS_ACCESS_KEY_ID && env.SMS_ACCESS_KEY_SECRET && env.SMS_SIGN_NAME && env.SMS_TEMPLATE_CODE
+  if (configured) {
+    try {
+      const returnedCode = await sendSmsVerifyCode(env, phone)
+      return json({ ok: true, devCode: returnedCode ?? undefined })
+    } catch (e) {
+      return json({ error: (e as Error).message }, 500)
+    }
+  }
+
+  // 未配置短信服务商：本地生成验证码并存库，便于联调
   const code = randomCode()
   const expiresAt = Date.now() + 5 * 60 * 1000
   await env.DB.prepare('INSERT INTO sms_codes (phone, code, expires_at) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at')
     .bind(phone, code, expiresAt)
     .run()
-  const configured = env.SMS_ACCESS_KEY_ID && env.SMS_ACCESS_KEY_SECRET && env.SMS_SIGN_NAME && env.SMS_TEMPLATE_CODE
-  if (configured) {
-    try {
-      await sendAliyunSms(env, phone, code)
-      return json({ ok: true })
-    } catch (e) {
-      return json({ error: (e as Error).message }, 500)
-    }
-  }
-  // 未配置短信服务商时返回 devCode 便于联调
   return json({ ok: true, devCode: code })
 }
 
@@ -284,10 +305,20 @@ async function handleSmsVerify(request: Request, env: Env): Promise<Response> {
   const body = (await request.json()) as { phone?: string; code?: string }
   const phone = String(body.phone ?? '')
   const code = String(body.code ?? '')
-  const row = await env.DB.prepare('SELECT code, expires_at FROM sms_codes WHERE phone = ?').bind(phone).first<{ code: string; expires_at: number }>()
-  if (!row || row.code !== code) return json({ error: '验证码错误' }, 400)
-  if (row.expires_at < Date.now()) return json({ error: '验证码已过期' }, 400)
-  await env.DB.prepare('DELETE FROM sms_codes WHERE phone = ?').bind(phone).run()
+  const configured = env.SMS_ACCESS_KEY_ID && env.SMS_ACCESS_KEY_SECRET && env.SMS_SIGN_NAME && env.SMS_TEMPLATE_CODE
+  if (configured) {
+    try {
+      const ok = await checkSmsVerifyCode(env, phone, code)
+      if (!ok) return json({ error: '验证码错误或已过期' }, 400)
+    } catch (e) {
+      return json({ error: (e as Error).message }, 500)
+    }
+  } else {
+    const row = await env.DB.prepare('SELECT code, expires_at FROM sms_codes WHERE phone = ?').bind(phone).first<{ code: string; expires_at: number }>()
+    if (!row || row.code !== code) return json({ error: '验证码错误' }, 400)
+    if (row.expires_at < Date.now()) return json({ error: '验证码已过期' }, 400)
+    await env.DB.prepare('DELETE FROM sms_codes WHERE phone = ?').bind(phone).run()
+  }
   const stu = await env.DB.prepare('SELECT * FROM students WHERE phone = ?').bind(phone).first<Record<string, unknown>>()
   if (stu) return json(toUser(stu, 'student'))
   const tea = await env.DB.prepare('SELECT * FROM teachers WHERE phone = ?').bind(phone).first<Record<string, unknown>>()
