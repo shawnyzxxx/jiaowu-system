@@ -552,6 +552,58 @@ async function handleAiImport(request: Request, env: Env): Promise<Response> {
   return json({ rows, count, dryRun })
 }
 
+async function handleAdminUserCreate(request: Request, env: Env): Promise<Response> {
+  const b = (await request.json()) as Record<string, unknown>
+  const role = String(b.role ?? '')
+  const id = String(b.id ?? '')
+  if (!role || !id) return json({ error: '缺少角色或账号' }, 400)
+  if (role === 'student') {
+    const ex = await env.DB.prepare('SELECT student_id FROM students WHERE student_id = ?').bind(id).first()
+    if (ex) return json({ error: '该学号已存在' }, 400)
+    await env.DB.prepare('INSERT INTO students (student_id, name, gender, class_name, major, college, enrollment_year, phone, email, password, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, String(b.name ?? ''), String(b.gender ?? ''), b.class_name ? String(b.class_name) : null, b.major ? String(b.major) : null, b.college ? String(b.college) : null, b.enrollment_year ? Number(b.enrollment_year) : null, String(b.phone ?? ''), String(b.email ?? ''), String(b.password ?? '123456'), String(b.status ?? '在读'))
+      .run()
+  } else if (role === 'teacher') {
+    const ex = await env.DB.prepare('SELECT teacher_id FROM teachers WHERE teacher_id = ?').bind(id).first()
+    if (ex) return json({ error: '该工号已存在' }, 400)
+    await env.DB.prepare('INSERT INTO teachers (teacher_id, name, gender, title, department, phone, email, password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, String(b.name ?? ''), String(b.gender ?? ''), b.title ? String(b.title) : null, b.college ? String(b.college) : null, String(b.phone ?? ''), String(b.email ?? ''), String(b.password ?? '123456'))
+      .run()
+  } else {
+    return json({ error: '角色错误' }, 400)
+  }
+  return json({ ok: true })
+}
+
+async function handleAdminUserUpdate(request: Request, env: Env): Promise<Response> {
+  const b = (await request.json()) as Record<string, unknown>
+  const role = String(b.role ?? '')
+  const id = String(b.id ?? '')
+  if (role === 'student') {
+    await env.DB.prepare('UPDATE students SET name=?, gender=?, class_name=?, major=?, college=?, enrollment_year=?, phone=?, email=?, status=? WHERE student_id=?')
+      .bind(String(b.name ?? ''), String(b.gender ?? ''), b.class_name ? String(b.class_name) : null, b.major ? String(b.major) : null, b.college ? String(b.college) : null, b.enrollment_year ? Number(b.enrollment_year) : null, String(b.phone ?? ''), String(b.email ?? ''), String(b.status ?? '在读'), id)
+      .run()
+  } else if (role === 'teacher') {
+    await env.DB.prepare('UPDATE teachers SET name=?, gender=?, title=?, department=?, phone=?, email=? WHERE teacher_id=?')
+      .bind(String(b.name ?? ''), String(b.gender ?? ''), b.title ? String(b.title) : null, b.college ? String(b.college) : null, String(b.phone ?? ''), String(b.email ?? ''), id)
+      .run()
+  }
+  return json({ ok: true })
+}
+
+async function handleAdminUserDelete(request: Request, env: Env): Promise<Response> {
+  const b = (await request.json()) as Record<string, unknown>
+  const role = String(b.role ?? '')
+  const id = String(b.id ?? '')
+  if (role === 'student') {
+    await env.DB.prepare('DELETE FROM grades WHERE student_id = ?').bind(id).run()
+    await env.DB.prepare('DELETE FROM students WHERE student_id = ?').bind(id).run()
+  } else if (role === 'teacher') {
+    await env.DB.prepare('DELETE FROM teachers WHERE teacher_id = ?').bind(id).run()
+  }
+  return json({ ok: true })
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -668,6 +720,9 @@ export default {
         if (url.pathname === '/api/pdf/import' && request.method === 'POST') return await handlePdfImport(request, env)
         if (url.pathname === '/api/import/csv' && request.method === 'POST') return await handleCsvImport(request, env)
         if (url.pathname === '/api/import/ai' && request.method === 'POST') return await handleAiImport(request, env)
+        if (url.pathname === '/api/admin/users/create' && request.method === 'POST') return await handleAdminUserCreate(request, env)
+        if (url.pathname === '/api/admin/users/update' && request.method === 'POST') return await handleAdminUserUpdate(request, env)
+        if (url.pathname === '/api/admin/users/delete' && request.method === 'POST') return await handleAdminUserDelete(request, env)
 
         return json({ error: 'not found' }, 404)
       } catch (e) {
