@@ -85,3 +85,18 @@ export interface PdfImportResult {
   dryRun: boolean
   file: string
 }
+
+export interface AiImportRow {
+  student_id: string
+  name: string
+  class_name: string
+  course: string
+  score: number
+  semester: string
+}
+
+export interface AiImportResult {
+  rows: AiImportRow[]
+  count: number
+  dryRun: boolean
+}

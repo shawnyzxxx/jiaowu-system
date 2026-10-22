@@ -3,6 +3,7 @@ import { extractText } from 'unpdf'
 interface Env {
   DB: D1Database
   ASSETS: Fetcher
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<{ response?: string }> }
   SMS_ACCESS_KEY_ID?: string
   SMS_ACCESS_KEY_SECRET?: string
   SMS_SIGN_NAME?: string
@@ -396,6 +397,161 @@ async function handleStats(env: Env): Promise<Response> {
   return json({ students: students?.c ?? 0, teachers: teachers?.c ?? 0, courses: courses?.c ?? 0, schedule: schedule?.c ?? 0 })
 }
 
+const DEEPSEEK_API_KEY = 'YOUR_DEEPSEEK_API_KEY_HERE'
+const DEEPSEEK_MODEL = 'deepseek-chat'
+
+async function runDeepSeek(prompt: string): Promise<string> {
+  const res = await fetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: DEEPSEEK_MODEL,
+      messages: [
+        { role: 'system', content: '你是教务数据提取助手。你必须只输出一个 JSON 数组，不要输出任何解释、markdown 或其他文字。不要编造文本中不存在的记录。' },
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: 2000,
+      temperature: 0,
+    }),
+  })
+  const data = (await res.json()) as { choices?: { message?: { content?: string } }[]; error?: { message?: string } }
+  if (data.error) throw new Error(`DeepSeek 错误：${data.error.message ?? '未知'}`)
+  return data.choices?.[0]?.message?.content ?? ''
+}
+
+interface AiRow {
+  student_id: string
+  name: string
+  class_name: string
+  course: string
+  score: number
+  semester: string
+}
+
+async function extractRowsWithAI(_env: Env, text: string): Promise<AiRow[]> {
+  const prompt = `请从下面的文本中提取每条学生成绩记录，字段为：学号、姓名、班级、课程、成绩、学期。
+规则：学号为 8-12 位数字；成绩为 0-100 的数字；其他字段按文本判断，缺失则为空字符串。
+文本中实际存在几条记录，就输出几条，绝对不要重复或凭空编造。
+
+文本如下：
+${text}`
+
+  const run = () => runDeepSeek(prompt)
+  let parsed = tryParseRows(await run())
+  if (!parsed) {
+    const retry = await run()
+    parsed = tryParseRows(retry)
+    if (!parsed) throw new Error(`AI 返回结果无法解析：${retry.slice(0, 300)}`)
+  }
+  const rows = dedupeRows(parsed)
+  // 缺失的学期从其他行推断补齐
+  const semester = rows.find(r => r.semester)?.semester
+  if (semester) {
+    for (const r of rows) if (!r.semester) r.semester = semester
+  }
+  return rows
+}
+
+function tryParseRows(raw: string): Record<string, unknown>[] | null {
+  const cleaned = raw.replace(/```json|```/g, '').trim()
+  const start = cleaned.indexOf('[')
+  const end = cleaned.lastIndexOf(']')
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>[]
+    } catch {
+      /* fall through */
+    }
+  }
+  const s2 = cleaned.indexOf('{')
+  const e2 = cleaned.lastIndexOf('}')
+  if (s2 >= 0 && e2 > s2) {
+    try {
+      const obj = JSON.parse(cleaned.slice(s2, e2 + 1)) as Record<string, unknown>
+      return [obj]
+    } catch {
+      /* fall through */
+    }
+  }
+  return null
+}
+
+function dedupeRows(arr: Record<string, unknown>[]): AiRow[] {
+  const seen = new Set<string>()
+  return arr
+    .map(r => ({
+      student_id: String(r.学号 ?? r.student_id ?? '').trim(),
+      name: String(r.姓名 ?? r.name ?? '').trim(),
+      class_name: String(r.班级 ?? r.class_name ?? '').trim(),
+      course: String(r.课程 ?? r.course ?? r.course_name ?? '').trim(),
+      score: Number(r.成绩 ?? r.score ?? 0),
+      semester: String(r.学期 ?? r.semester ?? '').trim(),
+    }))
+    .filter(r => {
+      if (!r.student_id || !r.course || r.score <= 0) return false
+      const key = `${r.student_id}|${r.course}|${r.score}|${r.semester}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
+async function autoImportRows(env: Env, rows: AiRow[]): Promise<number> {
+  let count = 0
+  for (const r of rows) {
+    const stu = await env.DB.prepare('SELECT student_id FROM students WHERE student_id = ?').bind(r.student_id).first()
+    if (!stu) {
+      await env.DB.prepare('INSERT INTO students (student_id, name, class_name, major, college, enrollment_year, phone, email, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(r.student_id, r.name || `学生${r.student_id.slice(-4)}`, r.class_name || null, null, null, null, '', '', '在读')
+        .run()
+    } else if (r.name) {
+      await env.DB.prepare('UPDATE students SET name = ?, class_name = COALESCE(?, class_name) WHERE student_id = ?')
+        .bind(r.name, r.class_name || null, r.student_id)
+        .run()
+    }
+
+    const course = await env.DB.prepare('SELECT course_code FROM courses WHERE course_name = ?').bind(r.course).first<{ course_code: string }>()
+    let courseCode: string
+    if (course) {
+      courseCode = course.course_code
+    } else {
+      courseCode = 'C' + String(Math.floor(1000 + Math.random() * 9000))
+      await env.DB.prepare('INSERT INTO courses (course_code, course_name, credit, hours, course_type, teacher_id, semester) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(courseCode, r.course, 3, 48, '必修', null, r.semester || null)
+        .run()
+    }
+
+    const gp = scoreToGpa(r.score)
+    const level = scoreToLevel(r.score)
+    const existing = await env.DB.prepare('SELECT id FROM grades WHERE student_id = ? AND course_code = ? AND semester = ?').bind(r.student_id, courseCode, r.semester).first<{ id: number }>()
+    if (existing) {
+      await env.DB.prepare('UPDATE grades SET score = ?, grade_point = ?, grade_level = ?, course_name = ? WHERE id = ?').bind(r.score, gp, level, r.course, existing.id).run()
+    } else {
+      await env.DB.prepare('INSERT INTO grades (student_id, course_code, course_name, score, grade_point, grade_level, semester, teacher_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(r.student_id, courseCode, r.course, r.score, gp, level, r.semester, null)
+        .run()
+    }
+    count++
+  }
+  return count
+}
+
+async function handleAiImport(request: Request, env: Env): Promise<Response> {
+  const form = await request.formData()
+  const file = form.get('file')
+  const dryRun = form.get('dry_run') === 'true'
+  if (!(file instanceof File)) return json({ error: '缺少文件' }, 400)
+  const buf = new Uint8Array(await file.arrayBuffer())
+  const { text } = await extractText(buf, { mergePages: true })
+  const rows = await extractRowsWithAI(env, text)
+  if (dryRun) return json({ rows, count: rows.length, dryRun })
+  const count = await autoImportRows(env, rows)
+  return json({ rows, count, dryRun })
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -511,6 +667,7 @@ export default {
         }
         if (url.pathname === '/api/pdf/import' && request.method === 'POST') return await handlePdfImport(request, env)
         if (url.pathname === '/api/import/csv' && request.method === 'POST') return await handleCsvImport(request, env)
+        if (url.pathname === '/api/import/ai' && request.method === 'POST') return await handleAiImport(request, env)
 
         return json({ error: 'not found' }, 404)
       } catch (e) {
