@@ -1,11 +1,11 @@
 <template>
   <AppShell>
     <template v-if="auth.role === 'student'">
-      <GpaSummary :grades="grades.myGrades" class="mb-4" />
-      <GradeTable :grades="grades.myGrades" title="我的成绩" />
+      <GpaSummary :grades="grades.myGrades" :courses="grades.allCourses" class="mb-4" />
+      <GradeTable :grades="grades.myGrades" :courses="grades.allCourses" title="我的成绩" />
     </template>
-    <GradeEntryForm v-else-if="auth.role === 'teacher'" />
-    <GradeTable v-else :grades="grades.myGrades" title="全校成绩" />
+    <GradeImportPanel v-else-if="auth.role === 'teacher'" />
+    <GradeTable v-else :grades="grades.myGrades" :courses="grades.allCourses" title="全校成绩" />
   </AppShell>
 </template>
 
@@ -14,7 +14,7 @@ import { onMounted } from 'vue'
 import AppShell from '../components/layout/AppShell.vue'
 import GpaSummary from '../components/grades/GpaSummary.vue'
 import GradeTable from '../components/grades/GradeTable.vue'
-import GradeEntryForm from '../components/grades/GradeEntryForm.vue'
+import GradeImportPanel from '../components/grades/GradeImportPanel.vue'
 import { useGradesStore } from '../stores/grades'
 import { useAuthStore } from '../stores/auth'
 

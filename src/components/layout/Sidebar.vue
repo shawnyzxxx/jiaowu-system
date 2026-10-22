@@ -1,8 +1,8 @@
 <template>
-  <aside class="w-56 shrink-0 bg-white border-r border-line flex flex-col">
-    <div class="h-14 flex items-center gap-2 px-5 border-b border-line shrink-0">
+  <aside class="w-56 shrink-0 flex flex-col bg-navy">
+    <div class="h-14 flex items-center gap-2 px-5 border-b border-white/10 shrink-0">
       <div class="w-7 h-7 rounded-md bg-primary text-white flex items-center justify-center text-sm font-semibold">智</div>
-      <span class="font-semibold text-[15px]">智慧教务</span>
+      <span class="font-semibold text-[15px] text-white">智慧教务</span>
     </div>
 
     <nav class="flex-1 py-3 px-3 space-y-1 overflow-y-auto">
@@ -10,23 +10,23 @@
         v-for="item in items"
         :key="item.to"
         :to="item.to"
-        class="flex items-center px-3 h-9 rounded-md text-[14px] text-ink-soft hover:bg-surface transition-colors"
-        active-class="!bg-primary-soft !text-primary font-medium"
+        class="flex items-center px-3 h-9 rounded-md text-[14px] text-white/60 hover:bg-white/5 hover:text-white transition-colors"
+        active-class="!bg-white/10 !text-white font-medium"
       >
         {{ item.label }}
       </RouterLink>
     </nav>
 
-    <div class="p-3 border-t border-line shrink-0">
+    <div class="p-3 border-t border-white/10 shrink-0">
       <div class="flex items-center gap-2.5 px-1 py-1">
         <Avatar :name="auth.user?.name ?? ''" :color="auth.user?.avatarColor ?? '#2563eb'" />
         <div class="min-w-0 flex-1">
-          <div class="text-[13px] font-medium truncate">{{ auth.user?.name }}</div>
-          <div class="text-[11px] text-ink-muted">{{ roleLabel }}</div>
+          <div class="text-[13px] font-medium truncate text-white">{{ auth.user?.name }}</div>
+          <div class="text-[11px] text-white/50">{{ roleLabel }}</div>
         </div>
       </div>
       <button
-        class="mt-2 w-full h-8 text-[13px] text-ink-soft hover:text-ink rounded-md hover:bg-surface transition-colors"
+        class="mt-2 w-full h-8 text-[13px] text-white/60 hover:text-white rounded-md hover:bg-white/5 transition-colors"
         @click="onLogout"
       >
         退出登录

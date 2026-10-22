@@ -19,14 +19,14 @@
         </thead>
         <tbody>
           <tr v-for="g in filtered" :key="g.id" class="border-b border-line last:border-0 hover:bg-surface">
-            <td class="px-4 py-2.5">{{ courseName(g.courseId) }}</td>
-            <td class="px-4 py-2.5">{{ creditOf(g.courseId) }}</td>
+            <td class="px-4 py-2.5">{{ g.course_name ?? g.course_code }}</td>
+            <td class="px-4 py-2.5">{{ creditOf(g.course_code) }}</td>
             <td class="px-4 py-2.5 font-medium" :class="g.score < 60 ? 'text-error' : ''">{{ g.score }}</td>
-            <td class="px-4 py-2.5">{{ g.gpa.toFixed(1) }}</td>
+            <td class="px-4 py-2.5">{{ g.grade_point != null ? g.grade_point.toFixed(1) : '-' }}</td>
             <td class="px-4 py-2.5">
-              <Badge :color="levelColor(g.score)">{{ scoreToLevel(g.score) }}</Badge>
+              <Badge :color="levelColor(g.score)">{{ g.grade_level ?? '-' }}</Badge>
             </td>
-            <td class="px-4 py-2.5 text-ink-muted">{{ termName(g.term) }}</td>
+            <td class="px-4 py-2.5 text-ink-muted">{{ semesterName(g.semester) }}</td>
           </tr>
         </tbody>
       </table>
@@ -37,30 +37,23 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Grade } from '../../types'
-import { courses } from '../../mock/courses'
+import type { CourseRow, GradeRow } from '../../api/types'
 import { semesters } from '../../mock/semesters'
-import { scoreToLevel } from '../../lib/gpa'
 import Select from '../ui/Select.vue'
 import Badge from '../ui/Badge.vue'
 import EmptyState from '../ui/EmptyState.vue'
 
-const props = withDefaults(defineProps<{ grades: Grade[]; title?: string }>(), { title: '成绩列表' })
+const props = withDefaults(defineProps<{ grades: GradeRow[]; courses: CourseRow[]; title?: string }>(), {
+  title: '成绩列表',
+})
 
 const semesterId = ref('')
 const semesterOptions = semesters.map(s => ({ value: s.id, label: s.name }))
 
-const filtered = computed(() => (semesterId.value ? props.grades.filter(g => g.term === semesterId.value) : props.grades))
+const filtered = computed(() => (semesterId.value ? props.grades.filter(g => g.semester === semesterId.value) : props.grades))
 
-function courseName(id: string) {
-  return courses.find(c => c.id === id)?.name ?? id
-}
-function creditOf(id: string) {
-  return courses.find(c => c.id === id)?.credits ?? 0
-}
-function termName(id: string) {
-  return semesters.find(s => s.id === id)?.name ?? id
-}
+const creditOf = (code: string) => props.courses.find(c => c.course_code === code)?.credit ?? 0
+const semesterName = (id: string | null) => semesters.find(s => s.id === id)?.name ?? id ?? '-'
 function levelColor(score: number) {
   if (score >= 90) return 'green'
   if (score >= 80) return 'blue'

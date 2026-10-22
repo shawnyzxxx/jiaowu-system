@@ -1,32 +1,45 @@
 import { defineStore } from 'pinia'
-import type { Grade } from '../types'
-import type { RosterCourse } from '../services/grades'
+import type { CourseRow, GradeRow, PdfImportResult } from '../api/types'
 import { useAuthStore } from './auth'
 import * as gradesService from '../services/grades'
 
 export const useGradesStore = defineStore('grades', {
-  state: () => ({ myGrades: [] as Grade[], rosters: [] as RosterCourse[], loading: false }),
+  state: () => ({
+    myGrades: [] as GradeRow[],
+    courses: [] as CourseRow[],
+    allCourses: [] as CourseRow[],
+    teacherGrades: [] as GradeRow[],
+    loading: false,
+  }),
   actions: {
     async load() {
       const auth = useAuthStore()
-      if (!auth.user) return
+      const user = auth.user
+      if (!user) return
       this.loading = true
       try {
-        if (auth.role === 'student') this.myGrades = await gradesService.getStudentGrades(auth.user.id)
-        else if (auth.role === 'teacher') this.rosters = await gradesService.getCourseRoster(auth.user.id)
-        else this.myGrades = await gradesService.getAllPublishedGrades()
+        this.allCourses = await gradesService.getAllCourses()
+        if (user.role === 'student') {
+          this.myGrades = await gradesService.getStudentGrades(user.id)
+        } else if (user.role === 'teacher') {
+          this.courses = this.allCourses.filter(c => c.teacher_id === user.id)
+          this.teacherGrades = await gradesService.getTeacherGrades(user.id)
+        } else {
+          this.myGrades = await gradesService.getAllGrades()
+        }
       } finally {
         this.loading = false
       }
     },
-    async save(gradeId: string, score: number) {
-      await gradesService.saveGrade(gradeId, score)
-      await this.load()
+    async importPdf(form: FormData): Promise<PdfImportResult> {
+      return gradesService.importPdf(form)
     },
-    async publish(courseId: string) {
+    async reloadTeacherGrades() {
       const auth = useAuthStore()
-      await gradesService.publishGrades(auth.user!.id, courseId)
-      await this.load()
+      const user = auth.user
+      if (user?.role === 'teacher') {
+        this.teacherGrades = await gradesService.getTeacherGrades(user.id)
+      }
     },
   },
 })
