@@ -34,6 +34,12 @@ export const useGradesStore = defineStore('grades', {
     async importPdf(form: FormData): Promise<PdfImportResult> {
       return gradesService.importPdf(form)
     },
+    async importCsv(form: FormData): Promise<PdfImportResult> {
+      return gradesService.importCsv(form)
+    },
+    async getRoster(courseCode: string, semesterId: string) {
+      return gradesService.getRoster(courseCode, semesterId)
+    },
     async reloadTeacherGrades() {
       const auth = useAuthStore()
       const user = auth.user

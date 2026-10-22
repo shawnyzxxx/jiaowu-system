@@ -2,14 +2,11 @@
   <Card padding="none">
     <div class="flex items-center justify-between px-4 py-3 border-b border-line gap-3 flex-wrap">
       <Tabs v-model="role" :options="roleOptions" />
-      <div class="flex items-center gap-2">
-        <input
-          v-model="keyword"
-          placeholder="搜索姓名/账号"
-          class="h-9 px-3 rounded-md border border-line text-[13px] outline-none focus:border-primary w-44"
-        />
-        <Button @click="openAdd">新增用户</Button>
-      </div>
+      <input
+        v-model="keyword"
+        placeholder="搜索姓名/账号"
+        class="h-9 px-3 rounded-md border border-line text-[13px] outline-none focus:border-primary w-48"
+      />
     </div>
 
     <div class="overflow-x-auto">
@@ -19,139 +16,108 @@
             <th class="px-4 py-2.5 font-medium">用户</th>
             <th class="px-4 py-2.5 font-medium">账号</th>
             <th class="px-4 py-2.5 font-medium">学院</th>
+            <th class="px-4 py-2.5 font-medium">专业/职称</th>
             <th class="px-4 py-2.5 font-medium">状态</th>
-            <th class="px-4 py-2.5 font-medium">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="u in filtered" :key="u.id" class="border-b border-line last:border-0 hover:bg-surface">
             <td class="px-4 py-2.5">
               <div class="flex items-center gap-2">
-                <Avatar :name="u.name" :color="u.avatarColor" size="sm" />
+                <Avatar :name="u.name" :color="colorOf(u.id)" size="sm" />
                 <span>{{ u.name }}</span>
-                <Badge :color="roleColor(u.role)">{{ roleLabel(u.role) }}</Badge>
+                <Badge :color="u.role === 'student' ? 'blue' : u.role === 'teacher' ? 'green' : 'gray'">{{ roleLabel(u.role) }}</Badge>
               </div>
             </td>
             <td class="px-4 py-2.5 text-ink-muted">{{ u.id }}</td>
             <td class="px-4 py-2.5">{{ u.college }}</td>
+            <td class="px-4 py-2.5 text-ink-soft">{{ u.subtitle || '-' }}</td>
             <td class="px-4 py-2.5">
-              <Badge :color="u.status === 'active' ? 'green' : 'red'">{{ u.status === 'active' ? '正常' : '已停用' }}</Badge>
-            </td>
-            <td class="px-4 py-2.5">
-              <button class="text-[12px] text-primary hover:underline" @click="toggle(u)">
-                {{ u.status === 'active' ? '停用' : '启用' }}
-              </button>
+              <Badge :color="u.status === '在读' || u.status === '在职' ? 'green' : 'red'">{{ u.status }}</Badge>
             </td>
           </tr>
         </tbody>
       </table>
       <EmptyState v-if="!filtered.length" title="无匹配用户" />
     </div>
-
-    <Modal v-model="showAdd" title="新增用户">
-      <div class="space-y-3">
-        <Select
-          v-model="form.role"
-          :options="[
-            { value: 'student', label: '学生' },
-            { value: 'teacher', label: '教师' },
-            { value: 'admin', label: '管理员' },
-          ]"
-        />
-        <Input v-model="form.name" label="姓名" />
-        <Input v-model="form.id" label="账号" />
-        <Input v-model="form.college" label="学院" />
-        <Input v-model="form.phone" label="手机号" />
-      </div>
-      <template #footer>
-        <Button variant="ghost" @click="showAdd = false">取消</Button>
-        <Button :loading="saving" @click="add">确定</Button>
-      </template>
-    </Modal>
   </Card>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Card from '../ui/Card.vue'
 import Tabs from '../ui/Tabs.vue'
-import Button from '../ui/Button.vue'
-import Modal from '../ui/Modal.vue'
-import Input from '../ui/Input.vue'
-import Select from '../ui/Select.vue'
 import Badge from '../ui/Badge.vue'
 import Avatar from '../ui/Avatar.vue'
 import EmptyState from '../ui/EmptyState.vue'
-import type { Role, User, UserStatus } from '../../types'
-import { getUsers, addUser, setUserStatus } from '../../services/user'
+import type { StudentRow, TeacherRow } from '../../api/types'
+import { getStudents, getTeachers } from '../../services/user'
 
-const list = ref<User[]>([])
-const role = ref<'' | Role>('')
+interface DisplayUser {
+  id: string
+  name: string
+  role: 'student' | 'teacher'
+  college: string
+  subtitle: string
+  status: string
+}
+
+const students = ref<StudentRow[]>([])
+const teachers = ref<TeacherRow[]>([])
+const role = ref<'all' | 'student' | 'teacher'>('all')
 const keyword = ref('')
-const showAdd = ref(false)
-const saving = ref(false)
 
 const roleOptions = [
-  { value: '', label: '全部' },
+  { value: 'all', label: '全部' },
   { value: 'student', label: '学生' },
   { value: 'teacher', label: '教师' },
-  { value: 'admin', label: '管理员' },
 ]
 
-const form = reactive({ role: 'student' as Role, name: '', id: '', college: '', phone: '' })
+const list = computed<DisplayUser[]>(() => [
+  ...students.value.map(s => ({
+    id: s.student_id,
+    name: s.name,
+    role: 'student' as const,
+    college: s.college ?? '-',
+    subtitle: [s.major, s.class_name].filter(Boolean).join(' · '),
+    status: s.status ?? '在读',
+  })),
+  ...teachers.value.map(t => ({
+    id: t.teacher_id,
+    name: t.name,
+    role: 'teacher' as const,
+    college: t.department ?? '-',
+    subtitle: t.title ?? '',
+    status: '在职',
+  })),
+])
 
 const filtered = computed(() =>
   list.value.filter(
     u =>
-      (!role.value || u.role === role.value) &&
+      (role.value === 'all' || u.role === role.value) &&
       (!keyword.value || u.name.includes(keyword.value) || u.id.includes(keyword.value)),
   ),
 )
 
-const roleColors = { student: 'blue', teacher: 'green', admin: 'gray' } as const
-function roleLabel(r: Role) {
-  return { student: '学生', teacher: '教师', admin: '管理员' }[r]
+function roleLabel(r: 'student' | 'teacher') {
+  return { student: '学生', teacher: '教师' }[r]
 }
-function roleColor(r: Role) {
-  return roleColors[r]
+function colorOf(id: string) {
+  const palette = ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
+  let h = 0
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 997
+  return palette[h % palette.length]
 }
 
-async function load() {
-  list.value = await getUsers()
-}
-async function toggle(u: User) {
-  const next: UserStatus = u.status === 'active' ? 'disabled' : 'active'
-  await setUserStatus(u.id, next)
-  await load()
-}
-function openAdd() {
-  form.role = 'student'
-  form.name = ''
-  form.id = ''
-  form.college = ''
-  form.phone = ''
-  showAdd.value = true
-}
-async function add() {
-  if (!form.name || !form.id) return
-  saving.value = true
+onMounted(async () => {
   try {
-    await addUser({
-      id: form.id,
-      role: form.role,
-      name: form.name,
-      college: form.college,
-      phone: form.phone,
-      email: `${form.id}@example.edu.cn`,
-      password: '123456',
-      avatarColor: '#2563eb',
-    })
-    showAdd.value = false
-    await load()
-  } finally {
-    saving.value = false
+    const [s, t] = await Promise.all([getStudents(), getTeachers()])
+    students.value = s
+    teachers.value = t
+  } catch {
+    students.value = []
+    teachers.value = []
   }
-}
-
-onMounted(load)
+})
 </script>

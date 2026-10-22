@@ -17,6 +17,13 @@ function json(data: unknown, status = 200): Response {
   })
 }
 
+const PALETTE = ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
+function colorFor(id: string): string {
+  let h = 0
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 997
+  return PALETTE[h % PALETTE.length]
+}
+
 function scoreToGpa(score: number): number {
   if (score >= 90) return 4.0
   if (score >= 85) return 3.7
@@ -44,7 +51,7 @@ interface ParsedRow {
   score: number
 }
 
-function parseScorePdf(text: string, students: { student_id: string; name: string }[]): ParsedRow[] {
+function parseScoreRows(text: string, students: { student_id: string; name: string }[]): ParsedRow[] {
   const rows: ParsedRow[] = []
   const nameById = new Map(students.map(s => [s.student_id, s.name]))
   const ids = students.map(s => s.student_id)
@@ -52,7 +59,6 @@ function parseScorePdf(text: string, students: { student_id: string; name: strin
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line) continue
-
     let sid: string | undefined
     for (const id of ids) {
       if (line.includes(id)) {
@@ -61,14 +67,81 @@ function parseScorePdf(text: string, students: { student_id: string; name: strin
       }
     }
     if (!sid) continue
-
     const nums = line.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? []
     const score = nums.filter(n => n >= 0 && n <= 100).pop()
     if (score == null) continue
-
     rows.push({ student_id: sid, name: nameById.get(sid) ?? '', score })
   }
   return rows
+}
+
+async function loadStudents(env: Env): Promise<{ student_id: string; name: string }[]> {
+  const { results } = await env.DB.prepare('SELECT student_id, name FROM students').all()
+  return results as unknown as { student_id: string; name: string }[]
+}
+
+async function upsertGrade(env: Env, r: ParsedRow, courseCode: string, courseName: string, semester: string, teacherId: string): Promise<void> {
+  const gp = scoreToGpa(r.score)
+  const level = scoreToLevel(r.score)
+  const existing = await env.DB.prepare('SELECT id FROM grades WHERE student_id = ? AND course_code = ? AND semester = ?')
+    .bind(r.student_id, courseCode, semester)
+    .first<{ id: number }>()
+  if (existing) {
+    await env.DB.prepare('UPDATE grades SET score = ?, grade_point = ?, grade_level = ?, course_name = ?, teacher_id = ? WHERE id = ?')
+      .bind(r.score, gp, level, courseName, teacherId, existing.id)
+      .run()
+  } else {
+    await env.DB.prepare('INSERT INTO grades (student_id, course_code, course_name, score, grade_point, grade_level, semester, teacher_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(r.student_id, courseCode, courseName, r.score, gp, level, semester, teacherId)
+      .run()
+  }
+}
+
+async function handleLogin(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json()) as { account?: string; password?: string }
+  const account = String(body.account ?? '')
+  const password = String(body.password ?? '')
+  if (!account || !password) return json({ error: '请输入账号和密码' }, 400)
+
+  const admin = await env.DB.prepare('SELECT * FROM admins WHERE id = ?').bind(account).first<Record<string, unknown>>()
+  if (admin && admin.password === password) {
+    return json({ id: admin.id, role: 'admin', name: admin.name, college: (admin.college as string) ?? '教务处', phone: '', email: '', avatarColor: '#10233f', status: 'active' })
+  }
+
+  const teacher = await env.DB.prepare('SELECT * FROM teachers WHERE teacher_id = ?').bind(account).first<Record<string, unknown>>()
+  if (teacher && teacher.password === password) {
+    return json({ id: teacher.teacher_id, role: 'teacher', name: teacher.name, college: teacher.department, title: teacher.title, phone: teacher.phone ?? '', email: teacher.email ?? '', avatarColor: colorFor(String(teacher.teacher_id)), status: 'active' })
+  }
+  if (teacher) return json({ error: '账号或密码错误' }, 401)
+
+  const student = await env.DB.prepare('SELECT * FROM students WHERE student_id = ?').bind(account).first<Record<string, unknown>>()
+  if (student && student.password === password) {
+    const status = student.status === '在读' ? 'active' : (student.status as string)
+    return json({ id: student.student_id, role: 'student', name: student.name, college: student.college, major: student.major, className: student.class_name, admissionYear: student.enrollment_year, phone: student.phone ?? '', email: student.email ?? '', avatarColor: colorFor(String(student.student_id)), status })
+  }
+  if (student) return json({ error: '账号或密码错误' }, 401)
+
+  return json({ error: '账号或密码错误' }, 401)
+}
+
+async function handleChangePassword(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json()) as { id?: string; role?: string; oldPassword?: string; newPassword?: string }
+  const id = String(body.id ?? '')
+  const role = String(body.role ?? '')
+  const oldPassword = String(body.oldPassword ?? '')
+  const newPassword = String(body.newPassword ?? '')
+  if (newPassword.length < 6) return json({ error: '新密码至少 6 位' }, 400)
+
+  let table = ''
+  let col = ''
+  if (role === 'admin') { table = 'admins'; col = 'id' }
+  else if (role === 'teacher') { table = 'teachers'; col = 'teacher_id' }
+  else { table = 'students'; col = 'student_id' }
+
+  const row = await env.DB.prepare(`SELECT password FROM ${table} WHERE ${col} = ?`).bind(id).first<{ password: string }>()
+  if (!row || row.password !== oldPassword) return json({ error: '原密码不正确' }, 400)
+  await env.DB.prepare(`UPDATE ${table} SET password = ? WHERE ${col} = ?`).bind(newPassword, id).run()
+  return json({ ok: true })
 }
 
 async function handlePdfImport(request: Request, env: Env): Promise<Response> {
@@ -81,47 +154,42 @@ async function handlePdfImport(request: Request, env: Env): Promise<Response> {
   const dryRun = form.get('dry_run') === 'true'
 
   if (!courseCode || !semester) return json({ error: '缺少课程或学期' }, 400)
-  if (!(file instanceof File)) return json({ error: '缺少 PDF 文件' }, 400)
+  if (!(file instanceof File)) return json({ error: '缺少文件' }, 400)
 
   const buf = new Uint8Array(await file.arrayBuffer())
   const { text } = await extractText(buf, { mergePages: true })
+  const students = await loadStudents(env)
+  const rows = parseScoreRows(text, students)
 
-  const { results } = await env.DB.prepare('SELECT student_id, name FROM students').all()
-  const students = results as unknown as { student_id: string; name: string }[]
-  const rows = parseScorePdf(text, students)
-
-  await env.DB.prepare(
-    'INSERT INTO pdf_imports (file_name, file_size, extracted_text, import_type, status) VALUES (?, ?, ?, ?, ?)',
-  )
+  await env.DB.prepare('INSERT INTO pdf_imports (file_name, file_size, extracted_text, import_type, status) VALUES (?, ?, ?, ?, ?)')
     .bind(file.name, file.size, text, 'score', dryRun ? 'preview' : 'done')
     .run()
 
   if (!dryRun) {
-    for (const r of rows) {
-      const gp = scoreToGpa(r.score)
-      const level = scoreToLevel(r.score)
-      const existing = await env.DB.prepare(
-        'SELECT id FROM grades WHERE student_id = ? AND course_code = ? AND semester = ?',
-      )
-        .bind(r.student_id, courseCode, semester)
-        .first<{ id: number }>()
-
-      if (existing) {
-        await env.DB.prepare(
-          'UPDATE grades SET score = ?, grade_point = ?, grade_level = ?, course_name = ?, teacher_id = ? WHERE id = ?',
-        )
-          .bind(r.score, gp, level, courseName, teacherId, existing.id)
-          .run()
-      } else {
-        await env.DB.prepare(
-          'INSERT INTO grades (student_id, course_code, course_name, score, grade_point, grade_level, semester, teacher_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-          .bind(r.student_id, courseCode, courseName, r.score, gp, level, semester, teacherId)
-          .run()
-      }
-    }
+    for (const r of rows) await upsertGrade(env, r, courseCode, courseName, semester, teacherId)
   }
+  return json({ rows, count: rows.length, dryRun, file: file.name })
+}
 
+async function handleCsvImport(request: Request, env: Env): Promise<Response> {
+  const form = await request.formData()
+  const file = form.get('file')
+  const courseCode = String(form.get('course_code') ?? '')
+  const courseName = String(form.get('course_name') ?? '')
+  const semester = String(form.get('semester') ?? '')
+  const teacherId = String(form.get('teacher_id') ?? '')
+  const dryRun = form.get('dry_run') === 'true'
+
+  if (!courseCode || !semester) return json({ error: '缺少课程或学期' }, 400)
+  if (!(file instanceof File)) return json({ error: '缺少文件' }, 400)
+
+  const text = await file.text()
+  const students = await loadStudents(env)
+  const rows = parseScoreRows(text, students)
+
+  if (!dryRun) {
+    for (const r of rows) await upsertGrade(env, r, courseCode, courseName, semester, teacherId)
+  }
   return json({ rows, count: rows.length, dryRun, file: file.name })
 }
 
@@ -132,20 +200,32 @@ export default {
 
     if (url.pathname.startsWith('/api/')) {
       try {
+        if (url.pathname === '/api/auth/login' && request.method === 'POST') return await handleLogin(request, env)
+        if (url.pathname === '/api/auth/change-password' && request.method === 'POST') return await handleChangePassword(request, env)
+
         if (url.pathname === '/api/health' && request.method === 'GET') {
           const r = await env.DB.prepare('SELECT 1 AS ok').first()
           return json({ ok: true, db: !!r })
         }
         if (url.pathname === '/api/students' && request.method === 'GET') {
-          const { results } = await env.DB.prepare('SELECT * FROM students ORDER BY student_id').all()
+          const { results } = await env.DB.prepare('SELECT id, student_id, name, gender, class_name, major, college, enrollment_year, phone, email, status FROM students ORDER BY student_id').all()
           return json(results)
         }
         if (url.pathname === '/api/teachers' && request.method === 'GET') {
-          const { results } = await env.DB.prepare('SELECT * FROM teachers ORDER BY teacher_id').all()
+          const { results } = await env.DB.prepare('SELECT id, teacher_id, name, gender, title, department, phone, email FROM teachers ORDER BY teacher_id').all()
           return json(results)
         }
         if (url.pathname === '/api/courses' && request.method === 'GET') {
           const { results } = await env.DB.prepare('SELECT * FROM courses ORDER BY course_code').all()
+          return json(results)
+        }
+        if (url.pathname === '/api/notifications' && request.method === 'GET') {
+          const role = url.searchParams.get('role')
+          let sql = 'SELECT * FROM notifications'
+          if (role) sql += ' WHERE target_role IS NULL OR target_role = ?'
+          const { results } = role
+            ? await env.DB.prepare(`${sql} ORDER BY id DESC`).bind(role).all()
+            : await env.DB.prepare(`${sql} ORDER BY id DESC`).all()
           return json(results)
         }
         if (url.pathname === '/api/grades' && request.method === 'GET') {
@@ -154,18 +234,9 @@ export default {
           const teacherId = url.searchParams.get('teacher_id')
           const conds: string[] = []
           const params: (string | number | null)[] = []
-          if (studentId) {
-            conds.push('student_id = ?')
-            params.push(studentId)
-          }
-          if (semester) {
-            conds.push('semester = ?')
-            params.push(semester)
-          }
-          if (teacherId) {
-            conds.push('teacher_id = ?')
-            params.push(teacherId)
-          }
+          if (studentId) { conds.push('student_id = ?'); params.push(studentId) }
+          if (semester) { conds.push('semester = ?'); params.push(semester) }
+          if (teacherId) { conds.push('teacher_id = ?'); params.push(teacherId) }
           let sql = 'SELECT * FROM grades'
           if (conds.length) sql += ' WHERE ' + conds.join(' AND ')
           sql += ' ORDER BY semester DESC, course_code'
@@ -175,23 +246,50 @@ export default {
         if (url.pathname === '/api/schedule' && request.method === 'GET') {
           const studentId = url.searchParams.get('student_id')
           const teacherId = url.searchParams.get('teacher_id')
-          const base = 'SELECT s.id, s.course_code, s.teacher_id, s.class_name, s.day_of_week, s.start_slot, s.end_slot, s.weeks, s.location, c.course_name, t.name AS teacher_name FROM schedule s LEFT JOIN courses c ON c.course_code = s.course_code LEFT JOIN teachers t ON t.teacher_id = s.teacher_id'
+          const semester = url.searchParams.get('semester')
+          const base = 'SELECT s.id, s.course_code, s.teacher_id, s.class_name, s.day_of_week, s.start_slot, s.end_slot, s.weeks, s.location, s.semester, c.course_name, t.name AS teacher_name FROM schedule s LEFT JOIN courses c ON c.course_code = s.course_code LEFT JOIN teachers t ON t.teacher_id = s.teacher_id'
           if (studentId) {
             const stu = await env.DB.prepare('SELECT class_name FROM students WHERE student_id = ?').bind(studentId).first<{ class_name: string | null }>()
             if (!stu?.class_name) return json([])
-            const { results } = await env.DB.prepare(`${base} WHERE s.class_name = ? ORDER BY s.day_of_week, s.start_slot`).bind(stu.class_name).all()
+            if (semester) {
+              const { results } = await env.DB.prepare(`${base} WHERE s.class_name = ? AND s.semester = ? ORDER BY s.day_of_week, s.start_slot`).bind(stu.class_name, semester).all()
+              return json(results)
+            }
+            const { results } = await env.DB.prepare(`${base} WHERE s.class_name = ? ORDER BY s.semester DESC, s.day_of_week, s.start_slot`).bind(stu.class_name).all()
             return json(results)
           }
           if (teacherId) {
-            const { results } = await env.DB.prepare(`${base} WHERE s.teacher_id = ? ORDER BY s.day_of_week, s.start_slot`).bind(teacherId).all()
+            if (semester) {
+              const { results } = await env.DB.prepare(`${base} WHERE s.teacher_id = ? AND s.semester = ? ORDER BY s.day_of_week, s.start_slot`).bind(teacherId, semester).all()
+              return json(results)
+            }
+            const { results } = await env.DB.prepare(`${base} WHERE s.teacher_id = ? ORDER BY s.semester DESC, s.day_of_week, s.start_slot`).bind(teacherId).all()
             return json(results)
           }
-          const { results } = await env.DB.prepare(`${base} ORDER BY s.day_of_week, s.start_slot`).all()
+          if (semester) {
+            const { results } = await env.DB.prepare(`${base} WHERE s.semester = ? ORDER BY s.day_of_week, s.start_slot`).bind(semester).all()
+            return json(results)
+          }
+          const { results } = await env.DB.prepare(`${base} ORDER BY s.semester DESC, s.day_of_week, s.start_slot`).all()
           return json(results)
         }
-        if (url.pathname === '/api/pdf/import' && request.method === 'POST') {
-          return await handlePdfImport(request, env)
+        if (url.pathname === '/api/roster' && request.method === 'GET') {
+          const courseCode = url.searchParams.get('course_code')
+          const semester = url.searchParams.get('semester')
+          if (!courseCode) return json({ error: '缺少课程' }, 400)
+          let sql = 'SELECT DISTINCT class_name FROM schedule WHERE course_code = ?'
+          const params: (string | null)[] = [courseCode]
+          if (semester) { sql += ' AND semester = ?'; params.push(semester) }
+          const { results: clsRows } = await env.DB.prepare(sql).bind(...params).all<{ class_name: string }>()
+          const classNames = clsRows.map(r => r.class_name)
+          if (!classNames.length) return json({ class_names: [], students: [] })
+          const ph = classNames.map(() => '?').join(',')
+          const { results: students } = await env.DB.prepare(`SELECT student_id, name FROM students WHERE class_name IN (${ph}) ORDER BY student_id`).bind(...classNames).all()
+          return json({ class_names: classNames, students })
         }
+        if (url.pathname === '/api/pdf/import' && request.method === 'POST') return await handlePdfImport(request, env)
+        if (url.pathname === '/api/import/csv' && request.method === 'POST') return await handleCsvImport(request, env)
+
         return json({ error: 'not found' }, 404)
       } catch (e) {
         return json({ error: (e as Error).message }, 500)

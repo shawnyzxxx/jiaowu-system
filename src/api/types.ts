@@ -35,15 +35,42 @@ export interface ScheduleRow {
   teacher_name: string | null
 }
 
+export interface NotificationRow {
+  id: number
+  title: string
+  content: string
+  target_role: string | null
+  created_at: string | null
+}
+
+export interface RosterRow {
+  student_id: string
+  name: string
+}
+
 export interface StudentRow {
   id: number
   student_id: string
   name: string
+  gender?: string | null
   class_name: string | null
   major: string | null
   college: string | null
   enrollment_year: number | null
+  phone?: string | null
+  email?: string | null
   status: string | null
+}
+
+export interface TeacherRow {
+  id: number
+  teacher_id: string
+  name: string
+  gender?: string | null
+  title: string | null
+  department: string | null
+  phone?: string | null
+  email?: string | null
 }
 
 export interface ParsedRow {

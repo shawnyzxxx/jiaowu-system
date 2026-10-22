@@ -16,6 +16,6 @@ const schedule = useScheduleStore()
 
 async function onChange(id: string) {
   await semester.setCurrent(id)
-  await schedule.load()
+  await schedule.load(id)
 }
 </script>

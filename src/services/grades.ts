@@ -1,5 +1,5 @@
 import { apiGet, apiPost } from '../api/client'
-import type { CourseRow, GradeRow, PdfImportResult } from '../api/types'
+import type { CourseRow, GradeRow, PdfImportResult, RosterRow } from '../api/types'
 
 export async function getStudentGrades(studentId: string, semesterId?: string): Promise<GradeRow[]> {
   const q = new URLSearchParams({ student_id: studentId })
@@ -30,4 +30,12 @@ export async function getTeacherCourses(teacherId: string): Promise<CourseRow[]>
 
 export async function importPdf(form: FormData): Promise<PdfImportResult> {
   return apiPost<PdfImportResult>('/api/pdf/import', form)
+}
+
+export async function importCsv(form: FormData): Promise<PdfImportResult> {
+  return apiPost<PdfImportResult>('/api/import/csv', form)
+}
+
+export async function getRoster(courseCode: string, semesterId: string): Promise<{ class_names: string[]; students: RosterRow[] }> {
+  return apiGet(`/api/roster?course_code=${encodeURIComponent(courseCode)}&semester=${encodeURIComponent(semesterId)}`)
 }

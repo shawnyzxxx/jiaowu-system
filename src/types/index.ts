@@ -6,7 +6,7 @@ export type GradeLevel = '优秀' | '良好' | '中等' | '及格' | '不及格'
 export interface User {
   id: string
   role: Role
-  password: string
+  password?: string
   name: string
   college: string
   major?: string

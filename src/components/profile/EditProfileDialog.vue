@@ -64,7 +64,7 @@ async function save() {
         newPwdError.value = '新密码至少 6 位'
         return
       }
-      await changePassword(auth.user!.id, oldPwd.value, newPwd.value)
+      await changePassword(auth.user!.id, auth.user!.role, oldPwd.value, newPwd.value)
       pwdError.value = ''
       newPwdError.value = ''
     }

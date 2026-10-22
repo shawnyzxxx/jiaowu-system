@@ -18,3 +18,12 @@ export async function apiPost<T>(path: string, body: FormData): Promise<T> {
   const res = await fetch(`${BASE}${path}`, { method: 'POST', body })
   return parse<T>(res)
 }
+
+export async function apiPostJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return parse<T>(res)
+}

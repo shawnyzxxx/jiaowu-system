@@ -1,5 +1,6 @@
 import type { Role, User } from '../types'
 import { users } from '../mock/users'
+import { apiPostJson } from '../api/client'
 import { delay } from './http'
 
 const SESSION_KEY = 'jw.auth'
@@ -19,22 +20,20 @@ export function setSession(u: User | null): void {
 }
 
 export async function login(account: string, password: string): Promise<User> {
-  await delay(null, 300)
-  const user = users.find(u => u.id === account)
-  if (!user || user.password !== password) {
-    throw new Error('学号/工号或密码错误')
-  }
-  if (user.status === 'disabled') {
-    throw new Error('账号已被停用，请联系管理员')
-  }
+  const user = await apiPostJson<User>('/api/auth/login', { account, password })
   setSession(user)
   return user
+}
+
+export async function changePassword(id: string, role: string, oldPassword: string, newPassword: string): Promise<void> {
+  await apiPostJson('/api/auth/change-password', { id, role, oldPassword, newPassword })
 }
 
 export function logout(): void {
   setSession(null)
 }
 
+// 以下两种为演示登录（无真实短信/扫码服务）
 export async function sendSmsCode(_phone: string): Promise<void> {
   await delay(null, 300)
 }
@@ -54,13 +53,4 @@ export async function qrLogin(role: Role = 'student'): Promise<User> {
   if (!user) throw new Error('无可用账号')
   setSession(user)
   return user
-}
-
-export async function changePassword(userId: string, oldPwd: string, newPwd: string): Promise<void> {
-  await delay(null, 150)
-  const u = users.find(x => x.id === userId)
-  if (!u || u.password !== oldPwd) throw new Error('原密码不正确')
-  u.password = newPwd
-  const s = getSession()
-  if (s?.id === userId) setSession(u)
 }
