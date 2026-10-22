@@ -1,7 +1,5 @@
-import type { Role, User } from '../types'
-import { users } from '../mock/users'
-import { apiPostJson } from '../api/client'
-import { delay } from './http'
+import type { User } from '../types'
+import { apiGet, apiPostJson } from '../api/client'
 
 const SESSION_KEY = 'jw.auth'
 
@@ -29,28 +27,34 @@ export async function changePassword(id: string, role: string, oldPassword: stri
   await apiPostJson('/api/auth/change-password', { id, role, oldPassword, newPassword })
 }
 
+export async function updateProfile(id: string, role: string, phone: string, email: string): Promise<void> {
+  await apiPostJson('/api/profile', { id, role, phone, email })
+}
+
 export function logout(): void {
   setSession(null)
 }
 
-// 以下两种为演示登录（无真实短信/扫码服务）
-export async function sendSmsCode(_phone: string): Promise<void> {
-  await delay(null, 300)
+// 短信登录（真实服务器端流程，验证码存 D1 并 5 分钟过期）
+export async function sendSmsCode(phone: string): Promise<{ ok: boolean; devCode?: string }> {
+  return apiPostJson<{ ok: boolean; devCode?: string }>('/api/auth/sms/send', { phone })
 }
 
 export async function verifySms(phone: string, code: string): Promise<User> {
-  await delay(null, 300)
-  if (code !== '123456') throw new Error('验证码错误')
-  const user = users.find(u => u.phone === phone)
-  if (!user) throw new Error('该手机号未绑定账号')
+  const user = await apiPostJson<User>('/api/auth/sms/verify', { phone, code })
   setSession(user)
   return user
 }
 
-export async function qrLogin(role: Role = 'student'): Promise<User> {
-  await delay(null, 1500)
-  const user = users.find(u => u.role === role && u.status === 'active')
-  if (!user) throw new Error('无可用账号')
-  setSession(user)
-  return user
+// 扫码登录（真实二维码会话 + 轮询确认）
+export async function qrCreate(): Promise<{ token: string }> {
+  return apiPostJson('/api/auth/qr/create', {})
+}
+
+export async function qrStatus(token: string): Promise<{ status: string; user?: User }> {
+  return apiGet(`/api/auth/qr/status?token=${encodeURIComponent(token)}`)
+}
+
+export async function qrConfirm(token: string, userId: string, role: string): Promise<{ ok: boolean }> {
+  return apiPostJson('/api/auth/qr/confirm', { token, userId, role })
 }

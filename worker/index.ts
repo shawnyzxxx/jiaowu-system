@@ -193,6 +193,116 @@ async function handleCsvImport(request: Request, env: Env): Promise<Response> {
   return json({ rows, count: rows.length, dryRun, file: file.name })
 }
 
+async function findUser(env: Env, id: string, role: string): Promise<Record<string, unknown> | null> {
+  if (role === 'admin') return env.DB.prepare('SELECT * FROM admins WHERE id = ?').bind(id).first<Record<string, unknown>>()
+  if (role === 'teacher') return env.DB.prepare('SELECT * FROM teachers WHERE teacher_id = ?').bind(id).first<Record<string, unknown>>()
+  return env.DB.prepare('SELECT * FROM students WHERE student_id = ?').bind(id).first<Record<string, unknown>>()
+}
+
+function toUser(row: Record<string, unknown>, role: string): Record<string, unknown> {
+  if (role === 'admin') return { id: row.id, role, name: row.name, college: row.college ?? '教务处', phone: '', email: '', avatarColor: '#10233f', status: 'active' }
+  if (role === 'teacher') return { id: row.teacher_id, role, name: row.name, college: row.department, title: row.title, phone: row.phone ?? '', email: row.email ?? '', avatarColor: colorFor(String(row.teacher_id)), status: 'active' }
+  return { id: row.student_id, role, name: row.name, college: row.college, major: row.major, className: row.class_name, admissionYear: row.enrollment_year, phone: row.phone ?? '', email: row.email ?? '', avatarColor: colorFor(String(row.student_id)), status: row.status === '在读' ? 'active' : String(row.status) }
+}
+
+function randomCode(): string {
+  return String(Math.floor(100000 + Math.random() * 900000))
+}
+
+async function handleSmsSend(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json()) as { phone?: string }
+  const phone = String(body.phone ?? '')
+  if (!/^1\d{10}$/.test(phone)) return json({ error: '手机号格式不正确' }, 400)
+  const stu = await env.DB.prepare('SELECT student_id FROM students WHERE phone = ?').bind(phone).first()
+  const tea = await env.DB.prepare('SELECT teacher_id FROM teachers WHERE phone = ?').bind(phone).first()
+  if (!stu && !tea) return json({ error: '该手机号未绑定账号' }, 400)
+  const code = randomCode()
+  const expiresAt = Date.now() + 5 * 60 * 1000
+  await env.DB.prepare('INSERT INTO sms_codes (phone, code, expires_at) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at')
+    .bind(phone, code, expiresAt)
+    .run()
+  // 生产环境请在此接入短信服务商（阿里云/腾讯云/Twilio）发送验证码
+  return json({ ok: true, devCode: code })
+}
+
+async function handleSmsVerify(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json()) as { phone?: string; code?: string }
+  const phone = String(body.phone ?? '')
+  const code = String(body.code ?? '')
+  const row = await env.DB.prepare('SELECT code, expires_at FROM sms_codes WHERE phone = ?').bind(phone).first<{ code: string; expires_at: number }>()
+  if (!row || row.code !== code) return json({ error: '验证码错误' }, 400)
+  if (row.expires_at < Date.now()) return json({ error: '验证码已过期' }, 400)
+  await env.DB.prepare('DELETE FROM sms_codes WHERE phone = ?').bind(phone).run()
+  const stu = await env.DB.prepare('SELECT * FROM students WHERE phone = ?').bind(phone).first<Record<string, unknown>>()
+  if (stu) return json(toUser(stu, 'student'))
+  const tea = await env.DB.prepare('SELECT * FROM teachers WHERE phone = ?').bind(phone).first<Record<string, unknown>>()
+  if (tea) return json(toUser(tea, 'teacher'))
+  return json({ error: '未找到用户' }, 400)
+}
+
+async function handleQrCreate(env: Env): Promise<Response> {
+  const token = crypto.randomUUID()
+  const expiresAt = Date.now() + 5 * 60 * 1000
+  await env.DB.prepare('INSERT INTO qr_sessions (token, status, expires_at) VALUES (?, ?, ?)').bind(token, 'pending', expiresAt).run()
+  return json({ token })
+}
+
+async function handleQrStatus(request: Request, env: Env): Promise<Response> {
+  const token = new URL(request.url).searchParams.get('token') ?? ''
+  const row = await env.DB.prepare('SELECT * FROM qr_sessions WHERE token = ?').bind(token).first<Record<string, unknown>>()
+  if (!row || (row.expires_at as number) < Date.now()) return json({ status: 'expired' })
+  if (row.status === 'confirmed') {
+    const user = await findUser(env, String(row.user_id), String(row.role))
+    return json({ status: 'confirmed', user: user ? toUser(user, String(row.role)) : null })
+  }
+  return json({ status: row.status })
+}
+
+async function handleQrConfirm(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json()) as { token?: string; userId?: string; role?: string }
+  const token = String(body.token ?? '')
+  const userId = String(body.userId ?? '')
+  const role = String(body.role ?? '')
+  if (!token || !userId) return json({ error: '参数错误' }, 400)
+  const row = await env.DB.prepare('SELECT * FROM qr_sessions WHERE token = ?').bind(token).first<Record<string, unknown>>()
+  if (!row || (row.expires_at as number) < Date.now()) return json({ error: '二维码已失效' }, 400)
+  await env.DB.prepare('UPDATE qr_sessions SET status = ?, user_id = ?, role = ? WHERE token = ?').bind('confirmed', userId, role, token).run()
+  return json({ ok: true })
+}
+
+async function handleProfileGet(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url)
+  const id = url.searchParams.get('id') ?? ''
+  const role = url.searchParams.get('role') ?? ''
+  const user = await findUser(env, id, role)
+  if (!user) return json({ error: '未找到用户' }, 404)
+  return json(toUser(user, role))
+}
+
+async function handleProfileUpdate(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json()) as { id?: string; role?: string; phone?: string; email?: string }
+  const id = String(body.id ?? '')
+  const role = String(body.role ?? '')
+  const phone = String(body.phone ?? '')
+  const email = String(body.email ?? '')
+  if (role === 'teacher') {
+    await env.DB.prepare('UPDATE teachers SET phone = ?, email = ? WHERE teacher_id = ?').bind(phone, email, id).run()
+  } else if (role === 'student') {
+    await env.DB.prepare('UPDATE students SET phone = ?, email = ? WHERE student_id = ?').bind(phone, email, id).run()
+  }
+  return json({ ok: true })
+}
+
+async function handleStats(env: Env): Promise<Response> {
+  const [students, teachers, courses, schedule] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS c FROM students').first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM teachers').first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM courses').first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM schedule').first<{ c: number }>(),
+  ])
+  return json({ students: students?.c ?? 0, teachers: teachers?.c ?? 0, courses: courses?.c ?? 0, schedule: schedule?.c ?? 0 })
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -206,6 +316,25 @@ export default {
         if (url.pathname === '/api/health' && request.method === 'GET') {
           const r = await env.DB.prepare('SELECT 1 AS ok').first()
           return json({ ok: true, db: !!r })
+        }
+        if (url.pathname === '/api/auth/sms/send' && request.method === 'POST') return await handleSmsSend(request, env)
+        if (url.pathname === '/api/auth/sms/verify' && request.method === 'POST') return await handleSmsVerify(request, env)
+        if (url.pathname === '/api/auth/qr/create' && request.method === 'POST') return await handleQrCreate(env)
+        if (url.pathname === '/api/auth/qr/status' && request.method === 'GET') return await handleQrStatus(request, env)
+        if (url.pathname === '/api/auth/qr/confirm' && request.method === 'POST') return await handleQrConfirm(request, env)
+        if (url.pathname === '/api/stats' && request.method === 'GET') return await handleStats(env)
+        if (url.pathname === '/api/profile' && request.method === 'GET') return await handleProfileGet(request, env)
+        if (url.pathname === '/api/profile' && request.method === 'POST') return await handleProfileUpdate(request, env)
+        if (url.pathname === '/api/semesters' && request.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT * FROM semesters ORDER BY ord').all()
+          return json(results)
+        }
+        if (url.pathname === '/api/semesters/current' && request.method === 'POST') {
+          const body = (await request.json()) as { id?: string }
+          const id = String(body.id ?? '')
+          await env.DB.prepare('UPDATE semesters SET current = 0').run()
+          await env.DB.prepare('UPDATE semesters SET current = 1 WHERE id = ?').bind(id).run()
+          return json({ ok: true })
         }
         if (url.pathname === '/api/students' && request.method === 'GET') {
           const { results } = await env.DB.prepare('SELECT id, student_id, name, gender, class_name, major, college, enrollment_year, phone, email, status FROM students ORDER BY student_id').all()

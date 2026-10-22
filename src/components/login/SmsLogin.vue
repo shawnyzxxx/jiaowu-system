@@ -14,7 +14,7 @@
       </div>
     </div>
 
-    <div class="text-[12px] text-ink-muted">演示环境：验证码固定为 123456</div>
+    <div v-if="devCode" class="text-[12px] text-ink-muted">验证码已发送（联调环境验证码：{{ devCode }}）</div>
     <div v-if="formError" class="text-[12px] text-error">{{ formError }}</div>
     <Button block :loading="loading" @click="submit">登 录</Button>
   </div>
@@ -33,6 +33,7 @@ const router = useRouter()
 
 const phone = ref('')
 const code = ref('')
+const devCode = ref('')
 const countdown = ref(0)
 const loading = ref(false)
 const phoneError = ref('')
@@ -46,12 +47,17 @@ async function send() {
     return
   }
   phoneError.value = ''
-  await sendSmsCode(phone.value)
-  countdown.value = 60
-  timer = window.setInterval(() => {
-    countdown.value--
-    if (countdown.value <= 0 && timer) clearInterval(timer)
-  }, 1000)
+  try {
+    const res = await sendSmsCode(phone.value)
+    devCode.value = res.devCode ?? ''
+    countdown.value = 60
+    timer = window.setInterval(() => {
+      countdown.value--
+      if (countdown.value <= 0 && timer) clearInterval(timer)
+    }, 1000)
+  } catch (e) {
+    phoneError.value = (e as Error).message
+  }
 }
 
 async function submit() {

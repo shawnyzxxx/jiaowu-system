@@ -1,28 +1,27 @@
 import { defineStore } from 'pinia'
 import type { User } from '../types'
 import { useAuthStore } from './auth'
-
-const KEY = 'jw.profile.overrides'
+import { updateProfile, setSession } from '../services/auth'
 
 export const useProfileStore = defineStore('profile', {
-  state: () => ({ overrides: {} as Partial<User> }),
   getters: {
-    profile(state): User | null {
-      const auth = useAuthStore()
-      return auth.user ? { ...auth.user, ...state.overrides } : null
+    profile(): User | null {
+      return useAuthStore().user
     },
   },
   actions: {
-    init() {
-      try {
-        this.overrides = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-      } catch {
-        this.overrides = {}
-      }
-    },
-    update(patch: Partial<User>) {
-      this.overrides = { ...this.overrides, ...patch }
-      localStorage.setItem(KEY, JSON.stringify(this.overrides))
+    init() {},
+    async update(patch: Partial<User>) {
+      const auth = useAuthStore()
+      if (!auth.user) return
+      await updateProfile(
+        auth.user.id,
+        auth.user.role,
+        patch.phone ?? auth.user.phone,
+        patch.email ?? auth.user.email,
+      )
+      auth.user = { ...auth.user, ...patch }
+      setSession(auth.user)
     },
   },
 })

@@ -9,6 +9,12 @@ const routes = [
     meta: { public: true, title: '登录' },
   },
   {
+    path: '/confirm',
+    name: 'confirm',
+    component: () => import('../views/ConfirmView.vue'),
+    meta: { public: true, title: '扫码确认' },
+  },
+  {
     path: '/',
     redirect: () => (useAuthStore().role === 'admin' ? '/admin' : '/schedule'),
   },

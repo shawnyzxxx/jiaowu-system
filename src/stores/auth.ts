@@ -18,8 +18,9 @@ export const useAuthStore = defineStore('auth', {
     async loginBySms(phone: string, code: string) {
       this.user = await auth.verifySms(phone, code)
     },
-    async loginByQr(role: Role = 'student') {
-      this.user = await auth.qrLogin(role)
+    setUser(user: User) {
+      this.user = user
+      auth.setSession(user)
     },
     logout() {
       auth.logout()
