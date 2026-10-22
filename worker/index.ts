@@ -63,6 +63,9 @@ function parseScoreRows(text: string, students: { student_id: string; name: stri
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line) continue
+    // 跳过表头行（含学号/姓名/成绩等关键词，且不含具体学号）
+    if (/学号|姓名|序号|成绩单|课程|绩点|学分|班级|总评/.test(line) && !/\d{6,}/.test(line)) continue
+
     let sid: string | undefined
     for (const id of ids) {
       if (line.includes(id)) {
@@ -71,8 +74,12 @@ function parseScoreRows(text: string, students: { student_id: string; name: stri
       }
     }
     if (!sid) continue
+
     const nums = line.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? []
-    const score = nums.filter(n => n >= 0 && n <= 100).pop()
+    const sidNum = Number(sid)
+    const candidates = nums.filter(n => n >= 0 && n <= 100 && n !== sidNum)
+    // 成绩通常在 40-100；退而求其次取 >6（排除学分 1-6 和绩点 0-4）；最后任意 0-100
+    const score = candidates.filter(n => n >= 40).pop() ?? candidates.filter(n => n > 6).pop() ?? candidates.pop()
     if (score == null) continue
     rows.push({ student_id: sid, name: nameById.get(sid) ?? '', score })
   }
