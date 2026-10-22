@@ -22,7 +22,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Input from '../ui/Input.vue'
 import Button from '../ui/Button.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -30,6 +30,7 @@ import { sendSmsCode } from '../../services/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 
 const phone = ref('')
 const code = ref('')
@@ -69,7 +70,8 @@ async function submit() {
   formError.value = ''
   try {
     await auth.loginBySms(phone.value, code.value)
-    router.push(auth.role === 'admin' ? '/admin' : '/schedule')
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : auth.role === 'admin' ? '/admin' : '/schedule'
+    router.push(redirect)
   } catch (e) {
     formError.value = (e as Error).message
   } finally {

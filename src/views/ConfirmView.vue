@@ -10,7 +10,7 @@
       <template v-else>
         <h2 class="text-[18px] font-semibold">扫码登录确认</h2>
         <p class="text-[13px] text-ink-soft mt-2">请先登录后再确认</p>
-        <RouterLink to="/login">
+        <RouterLink :to="{ name: 'login', query: { redirect: `/confirm?token=${String(route.query.token ?? '')}` } }">
           <Button block class="mt-4">去登录</Button>
         </RouterLink>
       </template>

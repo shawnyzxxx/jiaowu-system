@@ -3,6 +3,10 @@ import { extractText } from 'unpdf'
 interface Env {
   DB: D1Database
   ASSETS: Fetcher
+  SMS_ACCESS_KEY_ID?: string
+  SMS_ACCESS_KEY_SECRET?: string
+  SMS_SIGN_NAME?: string
+  SMS_TEMPLATE_CODE?: string
 }
 
 function json(data: unknown, status = 200): Response {
@@ -209,6 +213,48 @@ function randomCode(): string {
   return String(Math.floor(100000 + Math.random() * 900000))
 }
 
+function aliyunPercentEncode(str: string): string {
+  return encodeURIComponent(str).replace(/\+/g, '%20').replace(/\*/g, '%2A').replace(/%7E/g, '~')
+}
+
+async function hmacSha1(key: string, data: string): Promise<string> {
+  const enc = new TextEncoder()
+  const keyData = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign'])
+  const sig = await crypto.subtle.sign('HMAC', keyData, enc.encode(data))
+  let bin = ''
+  const bytes = new Uint8Array(sig)
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+  return btoa(bin)
+}
+
+async function sendAliyunSms(env: Env, phone: string, code: string): Promise<void> {
+  const params: Record<string, string> = {
+    AccessKeyId: env.SMS_ACCESS_KEY_ID!,
+    Action: 'SendSms',
+    Format: 'JSON',
+    PhoneNumbers: phone,
+    RegionId: 'cn-hangzhou',
+    SignName: env.SMS_SIGN_NAME!,
+    SignatureMethod: 'HMAC-SHA1',
+    SignatureNonce: crypto.randomUUID(),
+    SignatureVersion: '1.0',
+    TemplateCode: env.SMS_TEMPLATE_CODE!,
+    TemplateParam: JSON.stringify({ code }),
+    Timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    Version: '2017-05-25',
+  }
+  const canonical = Object.keys(params)
+    .sort()
+    .map(k => `${aliyunPercentEncode(k)}=${aliyunPercentEncode(params[k])}`)
+    .join('&')
+  const stringToSign = `GET&${aliyunPercentEncode('/')}&${aliyunPercentEncode(canonical)}`
+  const signature = await hmacSha1(`${env.SMS_ACCESS_KEY_SECRET!}&`, stringToSign)
+  const url = `https://dysmsapi.aliyuncs.com/?${canonical}&Signature=${aliyunPercentEncode(signature)}`
+  const res = await fetch(url, { method: 'GET' })
+  const data = (await res.json()) as { Code?: string; Message?: string }
+  if (data.Code !== 'OK') throw new Error(`短信发送失败：${data.Message ?? data.Code}`)
+}
+
 async function handleSmsSend(request: Request, env: Env): Promise<Response> {
   const body = (await request.json()) as { phone?: string }
   const phone = String(body.phone ?? '')
@@ -221,7 +267,16 @@ async function handleSmsSend(request: Request, env: Env): Promise<Response> {
   await env.DB.prepare('INSERT INTO sms_codes (phone, code, expires_at) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at')
     .bind(phone, code, expiresAt)
     .run()
-  // 生产环境请在此接入短信服务商（阿里云/腾讯云/Twilio）发送验证码
+  const configured = env.SMS_ACCESS_KEY_ID && env.SMS_ACCESS_KEY_SECRET && env.SMS_SIGN_NAME && env.SMS_TEMPLATE_CODE
+  if (configured) {
+    try {
+      await sendAliyunSms(env, phone, code)
+      return json({ ok: true })
+    } catch (e) {
+      return json({ error: (e as Error).message }, 500)
+    }
+  }
+  // 未配置短信服务商时返回 devCode 便于联调
   return json({ ok: true, devCode: code })
 }
 

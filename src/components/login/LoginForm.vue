@@ -29,7 +29,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Input from '../ui/Input.vue'
 import Button from '../ui/Button.vue'
 import SliderCaptcha from './SliderCaptcha.vue'
@@ -40,6 +40,7 @@ import { TURNSTILE_SITE_KEY } from '../../config'
 
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 
 const account = ref('')
 const password = ref('')
@@ -90,7 +91,8 @@ async function submit() {
   formError.value = ''
   try {
     await auth.login(account.value, password.value)
-    router.push(auth.role === 'admin' ? '/admin' : '/schedule')
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : auth.role === 'admin' ? '/admin' : '/schedule'
+    router.push(redirect)
   } catch (e) {
     formError.value = (e as Error).message
   } finally {
