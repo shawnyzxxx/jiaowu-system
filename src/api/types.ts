@@ -21,6 +21,20 @@ export interface GradeRow {
   teacher_id: string | null
 }
 
+export interface ScheduleRow {
+  id: number
+  course_code: string
+  teacher_id: string
+  class_name: string
+  day_of_week: number
+  start_slot: number
+  end_slot: number
+  weeks: string
+  location: string
+  course_name: string | null
+  teacher_name: string | null
+}
+
 export interface StudentRow {
   id: number
   student_id: string

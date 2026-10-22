@@ -1,7 +1,7 @@
 <template>
   <AppShell>
     <div class="flex items-center justify-between mb-4">
-      <div class="text-[13px] text-ink-soft">{{ subtitle }}</div>
+      <PageHeader :title="subtitle" :description="auth.role === 'admin' ? '查看全校各班级开课安排' : undefined" class="!mb-0" />
       <SemesterSwitcher />
     </div>
     <ScheduleGrid :entries="schedule.entries" :show-class="auth.role === 'teacher'" />
@@ -11,6 +11,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import AppShell from '../components/layout/AppShell.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import ScheduleGrid from '../components/schedule/ScheduleGrid.vue'
 import SemesterSwitcher from '../components/schedule/SemesterSwitcher.vue'
 import { useScheduleStore } from '../stores/schedule'

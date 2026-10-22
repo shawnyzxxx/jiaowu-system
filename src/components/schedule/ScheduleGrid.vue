@@ -25,21 +25,21 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ScheduleEntry } from '../../types'
+import type { ScheduleRow } from '../../api/types'
 import CourseCard from './CourseCard.vue'
 
-const props = withDefaults(defineProps<{ entries: ScheduleEntry[]; showClass?: boolean }>(), { showClass: false })
+const props = withDefaults(defineProps<{ entries: ScheduleRow[]; showClass?: boolean }>(), { showClass: false })
 
 const byCell = computed(() => {
-  const map: Record<string, ScheduleEntry[]> = {}
+  const map: Record<string, ScheduleRow[]> = {}
   for (const e of props.entries) {
-    const key = `${e.dayOfWeek}-${e.startSlot}`
+    const key = `${e.day_of_week}-${e.start_slot}`
     ;(map[key] ??= []).push(e)
   }
   return map
 })
 
-function entriesAt(d: number, slot: number): ScheduleEntry[] {
+function entriesAt(d: number, slot: number): ScheduleRow[] {
   return byCell.value[`${d}-${slot}`] ?? []
 }
 </script>

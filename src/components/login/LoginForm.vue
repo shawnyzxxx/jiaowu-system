@@ -81,6 +81,10 @@ async function submit() {
     formError.value = '请先完成图形验证码'
     return
   }
+  if (!turnstileOk.value) {
+    formError.value = '请先完成人机验证'
+    return
+  }
 
   loading.value = true
   formError.value = ''

@@ -172,6 +172,23 @@ export default {
           const { results } = await env.DB.prepare(sql).bind(...params).all()
           return json(results)
         }
+        if (url.pathname === '/api/schedule' && request.method === 'GET') {
+          const studentId = url.searchParams.get('student_id')
+          const teacherId = url.searchParams.get('teacher_id')
+          const base = 'SELECT s.id, s.course_code, s.teacher_id, s.class_name, s.day_of_week, s.start_slot, s.end_slot, s.weeks, s.location, c.course_name, t.name AS teacher_name FROM schedule s LEFT JOIN courses c ON c.course_code = s.course_code LEFT JOIN teachers t ON t.teacher_id = s.teacher_id'
+          if (studentId) {
+            const stu = await env.DB.prepare('SELECT class_name FROM students WHERE student_id = ?').bind(studentId).first<{ class_name: string | null }>()
+            if (!stu?.class_name) return json([])
+            const { results } = await env.DB.prepare(`${base} WHERE s.class_name = ? ORDER BY s.day_of_week, s.start_slot`).bind(stu.class_name).all()
+            return json(results)
+          }
+          if (teacherId) {
+            const { results } = await env.DB.prepare(`${base} WHERE s.teacher_id = ? ORDER BY s.day_of_week, s.start_slot`).bind(teacherId).all()
+            return json(results)
+          }
+          const { results } = await env.DB.prepare(`${base} ORDER BY s.day_of_week, s.start_slot`).all()
+          return json(results)
+        }
         if (url.pathname === '/api/pdf/import' && request.method === 'POST') {
           return await handlePdfImport(request, env)
         }
