@@ -17,3 +17,4 @@ schedule.sql
 migrate.sql
 test-import.csv
 migrate2.sql
+init.sql
