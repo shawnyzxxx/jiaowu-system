@@ -1,0 +1,9 @@
+# 本地开发环境变量示例，复制为 .dev.vars 并填入真实值（.dev.vars 已被 gitignore）
+# Cloudflare 生产环境用: npx wrangler secret put DEEPSEEK_API_KEY
+DEEPSEEK_API_KEY=sk-your-real-key-here
+
+# 阿里云短信（可选，不配置则验证码以联调模式返回）
+SMS_ACCESS_KEY_ID=
+SMS_ACCESS_KEY_SECRET=
+SMS_SIGN_NAME=
+SMS_TEMPLATE_CODE=

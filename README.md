@@ -28,7 +28,7 @@
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| DeepSeek API Key | `worker/index.ts` 顶部 `DEEPSEEK_API_KEY` | 已内置一个 key，用于 PDF 智能识别 |
+| DeepSeek API Key | Cloudflare 环境变量 `DEEPSEEK_API_KEY` | 用于 PDF 智能识别；需用 `npx wrangler secret put DEEPSEEK_API_KEY` 配置 |
 | Turnstile 站点密钥 | `src/config.ts` | 已内置；需在 Turnstile 后台把部署域名加入白名单 |
 | 短信服务商 | `worker/index.ts` 的 `handleSmsSend` | 未接，验证码以联调模式显示在页面 |
 

@@ -4,6 +4,7 @@ interface Env {
   DB: D1Database
   ASSETS: Fetcher
   AI?: { run: (model: string, input: Record<string, unknown>) => Promise<{ response?: string }> }
+  DEEPSEEK_API_KEY?: string
   SMS_ACCESS_KEY_ID?: string
   SMS_ACCESS_KEY_SECRET?: string
   SMS_SIGN_NAME?: string
@@ -397,15 +398,16 @@ async function handleStats(env: Env): Promise<Response> {
   return json({ students: students?.c ?? 0, teachers: teachers?.c ?? 0, courses: courses?.c ?? 0, schedule: schedule?.c ?? 0 })
 }
 
-const DEEPSEEK_API_KEY = 'YOUR_DEEPSEEK_API_KEY_HERE'
 const DEEPSEEK_MODEL = 'deepseek-chat'
 
-async function runDeepSeek(prompt: string): Promise<string> {
+async function runDeepSeek(env: Env, prompt: string): Promise<string> {
+  const ak = env.DEEPSEEK_API_KEY
+  if (!ak) throw new Error(未配置 DEEPSEEK_API_KEY 环境变量)
   const res = await fetch('https://api.deepseek.com/chat/completions', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+      authorization: `Bearer ${ak}`,
     },
     body: JSON.stringify({
       model: DEEPSEEK_MODEL,
@@ -431,7 +433,7 @@ interface AiRow {
   semester: string
 }
 
-async function extractRowsWithAI(_env: Env, text: string): Promise<AiRow[]> {
+async function extractRowsWithAI(env: Env, text: string): Promise<AiRow[]> {
   const prompt = `请从下面的文本中提取每条学生成绩记录，字段为：学号、姓名、班级、课程、成绩、学期。
 规则：学号为 8-12 位数字；成绩为 0-100 的数字；其他字段按文本判断，缺失则为空字符串。
 文本中实际存在几条记录，就输出几条，绝对不要重复或凭空编造。
@@ -439,7 +441,7 @@ async function extractRowsWithAI(_env: Env, text: string): Promise<AiRow[]> {
 文本如下：
 ${text}`
 
-  const run = () => runDeepSeek(prompt)
+  const run = () => runDeepSeek(env, prompt)
   let parsed = tryParseRows(await run())
   if (!parsed) {
     const retry = await run()
