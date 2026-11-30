@@ -4,6 +4,10 @@
 
 > 前端 Vue 3 单页应用 + Cloudflare Workers 后端 + D1 数据库，全栈部署在 Cloudflare 上。
 
+## 📸 界面预览
+
+![登录页](docs/screenshots/login.png)
+
 ---
 
 ## ✨ 功能特性
